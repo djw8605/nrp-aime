@@ -203,7 +203,7 @@ All config lives in `backend/app/config.py` as a Pydantic `Settings` class loade
 | `AMIE_*` | AMIE client: site names, API key, usage interval |
 | `NRP_ACCOUNTING_API_*` | NRP accounting public API (GPU usage source) |
 | `AMIE_GPU_RESOURCE_NAME` | AMIE resource string for GPU records — must match AMIE registration |
-| `PORTAL_RPC_*` | NRP portal JSON-RPC: URL, token, namespace |
+| `PORTAL_RPC_*` | NRP portal JSON-RPC: URL, token, namespace, `PORTAL_RPC_ACTOR_USERNAME` (token actor; removed from a namespace once its PI joins, and the PI is promoted to admin) |
 | `AUTH_ADMIN_*` | Admin portal OIDC (separate IdP from invite flow) |
 | `AUTHENTIK_*` | Invite onboarding OIDC via Authentik |
 | `ALERT_*` | Webhook, Slack, email alert targets + thresholds |

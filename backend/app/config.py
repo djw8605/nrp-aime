@@ -86,6 +86,10 @@ class Settings(BaseSettings):
     portal_rpc_namespace: str = "access"
     portal_rpc_timeout_seconds: float = 15.0
     portal_rpc_create_namespace_timeout_seconds: float = 60.0
+    # Authentik username the portal RPC token acts as (the portal's
+    # ``portal.rpc_app_actor_username``). admin.CreateNamespace adds this user
+    # to every new namespace group; it is removed once the PI is added.
+    portal_rpc_actor_username: str = ""
 
     # Portal authentication
     auth_dev_bypass: bool = False
