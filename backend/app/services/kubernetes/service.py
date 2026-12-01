@@ -305,7 +305,8 @@ class KubernetesProvisioningService:
                 # Portal CreateNamespace creates the k8s namespace before the
                 # Authentik group, so an existing namespace does not prove the
                 # group exists. GetNSUsers returns no members for a missing
-                # group, while a created group always contains its creator.
+                # group, while a created group always contains its creator
+                # (the token actor), or the PI once the actor is handed off.
                 group_check = self.get_namespace_users(namespace=namespace)
                 if not (group_check.get("ok") and group_check.get("member_ids")):
                     logger.warning(
@@ -563,6 +564,89 @@ class KubernetesProvisioningService:
             "rpc_result": rpc.get("result"),
         }
 
+    def promote_namespace_admin(self, *, user_id: str) -> dict[str, Any]:
+        """Promote user to NRP namespace admin via portal RPC.
+
+        NRP admin is a single portal-wide role (the Authentik namespace-admins
+        group): a promoted user administers every namespace they belong to.
+        """
+        rpc = self._call_portal_rpc(
+            method="admin.PromoteUser",
+            params={
+                "UserID": str(user_id),
+                "IsPromoting": True,
+            },
+        )
+        if not rpc.get("ok", False):
+            return {
+                **rpc,
+                "user": str(user_id),
+            }
+        return {
+            "ok": True,
+            "status": "rpc",
+            "user": str(user_id),
+            "rpc_result": rpc.get("result"),
+        }
+
+    @staticmethod
+    def _is_pi(project_user: ProjectUser | None) -> bool:
+        return (
+            project_user is not None
+            and str(project_user.role or "").strip().lower() == "pi"
+        )
+
+    def _hand_namespace_to_pi(
+        self,
+        *,
+        project: Project,
+        namespace: str,
+        pi_identity: str,
+    ) -> dict[str, Any]:
+        """Make the PI the namespace admin and drop the portal token actor.
+
+        admin.CreateNamespace adds the RPC token's actor user to every new
+        group. Once the PI is a member they own the namespace, so the actor is
+        removed. It stays until then because an empty group cannot be told
+        apart from a missing one (see ``ensure_project_namespace``).
+        Failures are logged and reported but never block the PI's access.
+        """
+        promote_result = self.promote_namespace_admin(user_id=pi_identity)
+        if not promote_result.get("ok", False):
+            logger.warning(
+                "Portal PI admin promotion failed namespace=%s project_id=%s user=%s rpc=%s",
+                namespace,
+                project.id,
+                pi_identity,
+                promote_result,
+            )
+
+        actor = (settings.portal_rpc_actor_username or "").strip()
+        if not actor:
+            actor_removal: dict[str, Any] = {
+                "ok": False,
+                "status": "actor_not_configured",
+                "error": "PORTAL_RPC_ACTOR_USERNAME is not set; actor left in namespace",
+            }
+        elif actor == pi_identity:
+            actor_removal = {"ok": True, "status": "actor_is_pi"}
+        else:
+            actor_removal = self.remove_namespace_user(namespace=namespace, user_id=actor)
+            if not actor_removal.get("ok", False):
+                logger.warning(
+                    "Portal actor removal failed namespace=%s project_id=%s actor=%s rpc=%s",
+                    namespace,
+                    project.id,
+                    actor,
+                    actor_removal,
+                )
+
+        return {
+            "ok": bool(promote_result.get("ok")) and bool(actor_removal.get("ok")),
+            "promote": promote_result,
+            "actor_removal": actor_removal,
+        }
+
     def ensure_user_project_access(
         self,
         *,
@@ -603,6 +687,12 @@ class KubernetesProvisioningService:
             project.id,
             identity,
         )
+        if self._is_pi(project_user):
+            add_result["pi_admin"] = self._hand_namespace_to_pi(
+                project=project,
+                namespace=namespace,
+                pi_identity=str(identity),
+            )
         return add_result
 
     def remove_user_project_access(
