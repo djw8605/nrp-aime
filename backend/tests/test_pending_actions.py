@@ -75,6 +75,8 @@ class TestPendingActionsUserEmailInvite:
         result = ObservabilityService.pending_actions(db)
         assert len(result["users_pending_email_invite"]) == 1
         item = result["users_pending_email_invite"][0]
+        # The projects page links each entry to the person page by user_id.
+        assert item["user_id"] == str(user.id)
         assert item["user_name"] == user.name
         assert item["project_name"] == project.name
 

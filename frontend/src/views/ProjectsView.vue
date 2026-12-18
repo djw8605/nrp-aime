@@ -102,7 +102,7 @@
               class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
             >
               <router-link
-                :to="{ name: 'project-detail', params: { id: item.project_id } }"
+                :to="{ name: 'person-detail', params: { id: item.user_id } }"
                 class="font-medium text-sky-700 no-underline hover:underline"
               >
                 {{ item.user_name }}
