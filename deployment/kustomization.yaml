@@ -24,7 +24,7 @@ generatorOptions:
 images:
 - name: ghcr.io/your-org/nrp-aime-backend
   newName: ghcr.io/djw8605/nrp-aime-backend
-  newTag: b7b2c043cfb7327fa5e71759e41c913a0c62d73b
+  newTag: 1674052d6c6fdf653656174f40fcd2cc55f1bd3a
 - name: ghcr.io/your-org/nrp-aime-frontend
   newName: ghcr.io/djw8605/nrp-aime-frontend
-  newTag: b7b2c043cfb7327fa5e71759e41c913a0c62d73b
+  newTag: 1674052d6c6fdf653656174f40fcd2cc55f1bd3a
