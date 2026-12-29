@@ -29,6 +29,70 @@
         {{ personMessage.text }}
       </Message>
 
+      <section
+        v-if="pendingInviteMemberships.length > 0"
+        class="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-amber-300 bg-amber-50 p-4 shadow-sm"
+      >
+        <div class="min-w-0">
+          <h2 class="m-0 flex items-center gap-2 text-lg font-semibold text-amber-900">
+            <i class="pi pi-envelope text-base"></i>
+            {{ pendingInviteSent ? 'Invite not accepted yet' : 'Invite not sent yet' }}
+          </h2>
+          <p class="m-0 mt-1 text-sm text-amber-800">
+            Waiting on {{ person.name }} to set up their account for {{ pendingInviteProjects }}.
+          </p>
+          <p v-if="!person.email" class="m-0 mt-1 text-sm font-medium text-amber-900">
+            Add an email address for this person before sending an invite.
+          </p>
+          <p v-else-if="pendingInviteSent" class="m-0 mt-1 text-sm text-amber-800">
+            Last invite sent {{ formatDate(lastInviteSentAt) }}. Resending emails a new link to
+            {{ person.email }}.
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-3">
+          <div class="flex items-center gap-2">
+            <label for="pending-invite-ttl" class="text-sm text-amber-900">Invite TTL (hours)</label>
+            <InputNumber
+              v-model="inviteTtlHours"
+              inputId="pending-invite-ttl"
+              :min="1"
+              :max="720"
+              showButtons
+              buttonLayout="horizontal"
+              :step="1"
+              inputClass="w-20"
+            />
+          </div>
+          <Button
+            icon="pi pi-send"
+            :label="pendingInviteSent ? 'Resend Invite' : 'Send Invite'"
+            :disabled="!person.email"
+            :loading="sendingInvite"
+            @click="sendPersonInvite"
+          />
+        </div>
+      </section>
+
+      <div v-if="inviteMessage" ref="inviteMessageEl">
+        <Message
+          :severity="inviteMessage.severity"
+          :closable="true"
+          @close="inviteMessage = null"
+        >
+          {{ inviteMessage.text }}
+          <template v-if="inviteMessage.url">
+            <a
+              :href="inviteMessage.url"
+              target="_blank"
+              class="ml-1 text-sky-700 underline"
+              rel="noreferrer"
+            >
+              Invite link
+            </a>
+          </template>
+        </Message>
+      </div>
+
       <Card v-if="editingPerson" class="border border-slate-200 shadow-sm">
         <template #title>
           <div class="flex flex-wrap items-center justify-between gap-3">
@@ -308,31 +372,12 @@
         />
       </section>
 
-      <Message
-        v-if="inviteMessage"
-        :severity="inviteMessage.severity"
-        :closable="true"
-        @close="inviteMessage = null"
-      >
-        {{ inviteMessage.text }}
-        <template v-if="inviteMessage.url">
-          <a
-            :href="inviteMessage.url"
-            target="_blank"
-            class="ml-1 text-sky-700 underline"
-            rel="noreferrer"
-          >
-            Invite link
-          </a>
-        </template>
-      </Message>
-
       <Card class="border border-slate-200 shadow-sm">
         <template #title>
           <div class="flex flex-wrap items-center justify-between gap-3">
             <span class="text-lg font-semibold text-slate-800">Project Memberships</span>
             <div class="flex flex-wrap items-center gap-2">
-              <div class="flex items-center gap-2">
+              <div v-if="pendingInviteMemberships.length === 0" class="flex items-center gap-2">
                 <label class="text-sm text-slate-500">Invite TTL (hours)</label>
                 <InputNumber
                   v-model="inviteTtlHours"
@@ -345,6 +390,7 @@
                 />
               </div>
               <Button
+                v-if="pendingInviteMemberships.length === 0"
                 icon="pi pi-send"
                 label="Send User Invite"
                 size="small"
@@ -767,7 +813,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import Accordion from 'primevue/accordion'
 import AccordionContent from 'primevue/accordioncontent'
@@ -818,6 +864,7 @@ const packetDetails = ref([])
 const userPackets = ref([])
 const actionLog = ref([])
 const inviteMessage = ref(null)
+const inviteMessageEl = ref(null)
 const personMessage = ref(null)
 const inviteTtlHours = ref(72)
 const sendingInvite = ref(false)
@@ -840,6 +887,30 @@ const userLifecycleStepsByMembership = computed(() =>
   })),
 )
 
+// Memberships still waiting on the person to accept an invite. Inactive people
+// and memberships are left out: they are not expected to onboard.
+const pendingInviteMemberships = computed(() =>
+  person.value?.is_active
+    ? memberships.value.filter((m) => m.account_is_active && !isAccountReady(m))
+    : [],
+)
+
+const pendingInviteSent = computed(() => pendingInviteMemberships.value.some(isInviteSent))
+
+const pendingInviteProjects = computed(() =>
+  [...new Set(pendingInviteMemberships.value.map((m) => m.project_name))].join(', '),
+)
+
+// Resending does not touch a membership's email_sent_at, so the action log holds
+// the latest send; email_sent_at covers invites the log has no entry for.
+const lastInviteSentAt = computed(() => {
+  const sentTimes = [
+    ...actionLog.value.filter((e) => e.event_type === 'email_sent').map((e) => e.created_at),
+    ...pendingInviteMemberships.value.map((m) => m.email_sent_at),
+  ].filter(Boolean)
+  return sentTimes.sort((a, b) => new Date(b) - new Date(a))[0] || null
+})
+
 const ACCOUNT_STAGE_RANK = {
   received: 1,
   not_sent_email_invite: 1,
@@ -858,9 +929,17 @@ function accountStageReached(membership, targetState) {
   return current >= target
 }
 
+function isInviteSent(membership) {
+  return accountStageReached(membership, 'email_invite_sent') || Boolean(membership.email_sent_at)
+}
+
+function isAccountReady(membership) {
+  return accountStageReached(membership, 'user_completed_oauth') || Boolean(membership.account_made_at)
+}
+
 function buildInviteStepActions(membership, label = 'Send User Invite') {
-  const inviteSent = accountStageReached(membership, 'email_invite_sent') || Boolean(membership.email_sent_at)
-  const accountReady = accountStageReached(membership, 'user_completed_oauth') || Boolean(membership.account_made_at)
+  const inviteSent = isInviteSent(membership)
+  const accountReady = isAccountReady(membership)
 
   if (inviteSent || accountReady) {
     return []
@@ -879,8 +958,8 @@ function buildInviteStepActions(membership, label = 'Send User Invite') {
 }
 
 function buildAccountCreateLifecycleSteps(membership) {
-  const inviteSent = accountStageReached(membership, 'email_invite_sent') || Boolean(membership.email_sent_at)
-  const accountReady = accountStageReached(membership, 'user_completed_oauth') || Boolean(membership.account_made_at)
+  const inviteSent = isInviteSent(membership)
+  const accountReady = isAccountReady(membership)
   const aimeNotified = accountStageReached(membership, 'aime_notified') || Boolean(membership.aime_confirmation_sent_at)
 
   const step1 = {
@@ -954,8 +1033,8 @@ function buildAccountCreateLifecycleSteps(membership) {
 }
 
 function buildProjectCreatePiLifecycleSteps(membership) {
-  const inviteSent = accountStageReached(membership, 'email_invite_sent') || Boolean(membership.email_sent_at)
-  const accountReady = accountStageReached(membership, 'user_completed_oauth') || Boolean(membership.account_made_at)
+  const inviteSent = isInviteSent(membership)
+  const accountReady = isAccountReady(membership)
   const projectNotified =
     accountStageReached(membership, 'covered_by_project_notification')
     || Boolean(membership.aime_confirmation_sent_at)
@@ -1176,6 +1255,7 @@ async function sendPersonInvite() {
       url: result.invite_url,
     }
     memberships.value = await fetchUserMemberships(props.id)
+    await loadActionLog()
   } catch (err) {
     inviteMessage.value = {
       severity: 'error',
@@ -1185,6 +1265,9 @@ async function sendPersonInvite() {
   } finally {
     sendingInvite.value = false
   }
+  // Invites can also be sent from further down the page; bring the result into view.
+  await nextTick()
+  inviteMessageEl.value?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
 }
 
 function formatEventType(type) {
